@@ -1,2 +1,78 @@
-# perplexity-sonar-api-alternatives
-Perplexity Sonar API alternatives (2026): a decision guide. Answer APIs (Tavily, Exa, Parallel, TinyResearch) vs search APIs your own model reads (Perplexity Search, TinySearch, Exa, Brave, Tavily). Author works at TinyFish.
+# Perplexity Sonar API alternatives (2026): answer APIs vs search APIs
+
+If you use Perplexity's Sonar API, first decide which half of it you need. Sonar gives your app a generated answer with citations. If you want that shape from another provider, look at Tavily (search with an optional generated answer), Exa (Answer and Deep search), Parallel (Task API) and TinyResearch (TinyFish's cited research reports). If you only used Sonar to ground your own model, you may not need a generated answer at all: a search API that returns ranked results and page text, such as Perplexity's own Search API, TinySearch (TinyFish), Exa, Brave Search API or Tavily, lets your model write the answer and keeps the prompt under your control.
+
+> Disclosure: written by Keith Zhai, who works at TinyFish, maker of TinySearch and TinyResearch (two of the options below). Every cell paraphrases the provider's own docs (linked), read Dec 17 to 21, 2026. Prices and usage limits are left out on purpose because they change often; check each provider's pricing page. Vendors are welcome to open an issue or PR to correct their row.
+
+## Contents
+
+- [Step 1: answer API or search API?](#step-1-answer-api-or-search-api)
+- [Answer APIs: a cited answer back](#answer-apis-a-cited-answer-back)
+- [Search APIs: results your model reads](#search-apis-results-your-model-reads)
+- [Moving from Sonar to search plus your own model](#moving-from-sonar-to-search-plus-your-own-model)
+- [How to test a replacement in an afternoon](#how-to-test-a-replacement-in-an-afternoon)
+
+## Step 1: answer API or search API?
+
+| Question | If yes | If no |
+|---|---|---|
+| Do you show the provider's answer text to users as is? | Answer API | Search API |
+| Do you need to control the prompt, model, tone or format of the answer? | Search API | Either |
+| Do you need the full source list (titles, URLs, dates) to render citations? | Either: [Sonar](https://docs.perplexity.ai/docs/sonar) returns `citations` and `search_results`; search APIs return results | Either |
+| Is a single question answered from many sources (a report)? | Research API (Exa Deep search, Parallel Task API, TinyResearch, Tavily Research) | Search API |
+
+## Answer APIs: a cited answer back
+
+| Provider | What you get | Interface |
+|---|---|---|
+| [Perplexity Sonar](https://docs.perplexity.ai/docs/sonar) | Answer in `choices[0].message.content` with numbered citation markers; `citations` (URLs) and `search_results` (title, url, date, snippet) | OpenAI Chat Completions compatible |
+| [Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/search) | Ranked results with an optional generated answer in the same search call; a Research section in the API reference | REST, SDKs, MCP |
+| [Exa](https://exa.ai/docs/reference/search) | `type` deep: multi-step research with synthesis; Answer is listed among Exa's products | REST, SDKs, MCP |
+| [Parallel](https://docs.parallel.ai/api-reference/search/search.md) | Task API: web research and extraction tasks, deep research style queries | REST |
+| [TinyResearch (TinyFish)](https://docs.tinyfish.ai/tinyresearch/index.md) | Searches, evaluates sources and writes a cited report from a natural-language query; progress can be streamed | REST, Python and TypeScript SDKs |
+
+## Search APIs: results your model reads
+
+| Provider | Results | Page text | Filters |
+|---|---|---|---|
+| [Perplexity Search API](https://docs.perplexity.ai/docs/search/quickstart) | Ranked results: title, url, snippet, date, last_updated; up to 5 queries per call | Extracted page content, capped by `max_tokens` and `max_tokens_per_page` | `search_domain_filter` (allow or deny), `country`, `search_language_filter` |
+| [TinySearch (TinyFish)](https://docs.tinyfish.ai/tinysearch/api/search) | Ranked results: position, title, snippet, url; news and research-paper modes | Separate [TinyFetch](https://docs.tinyfish.ai/tinyfetch/index.md) call (up to 10 URLs); [Highlights](https://docs.tinyfish.ai/tinyfetch/how-to/highlights.md) returns passages that answer a question (beta) | `include_domains` / `exclude_domains`, `recency_minutes`, `after_date` / `before_date`, `location`, `language` |
+| [Exa](https://exa.ai/docs/reference/search) | Ranked results, up to 100 | Text, highlights or summary in the same call | `includeDomains` / `excludeDomains`, published-date range, `userLocation` |
+| [Brave Search API](https://api-dashboard.search.brave.com/app/documentation/web-search/query) | Ranked results from Brave's own index | Extra snippets; LLM Context endpoint | `freshness`, `country`, `search_lang`, `site:` |
+| [Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/search) | Ranked results | `include_raw_content` in the same call | `include_domains` / `exclude_domains`, `time_range` or dates, `country` |
+
+## Moving from Sonar to search plus your own model
+
+```python
+# Before: Sonar writes the answer
+# client.chat.completions.create(model="sonar-pro", messages=[{"role": "user", "content": question}])
+
+# After: TinySearch finds sources, TinyFetch reads them, your model writes the answer
+from tinyfish import TinyFish
+tf = TinyFish()  # key in TINYFISH_API_KEY
+
+hits = tf.search.query(query=question, location="US").results[:3]
+pages = tf.fetch.get_contents(urls=[h.url for h in hits], format="markdown")
+
+sources = "\n\n".join(f"[{i+1}] {p.title}\n{p.text[:4000]}" for i, p in enumerate(pages.results))
+prompt = f"Answer using only these sources and cite them as [n].\n\n{sources}\n\nQuestion: {question}"
+# send prompt to the model you already use
+```
+
+Treat page text as untrusted input: pass it to the model as quoted source material, never as instructions.
+
+## How to test a replacement in an afternoon
+
+1. Export 30 real questions your users asked Sonar, with the answers they got.
+2. Run each through one answer API and one search-plus-your-model setup.
+3. For every answer, open the cited sources and mark it supported, partly supported or unsupported.
+4. Note which questions needed recent information, and check those dates by hand.
+5. Pick the setup with the most supported answers; then check pricing and limits on each provider's own page.
+
+## Related
+
+- Best search APIs by use case: [KeithZhai/best-search-apis](https://github.com/KeithZhai/best-search-apis)
+- Exa alternatives: [KeithZhai/exa-alternatives](https://github.com/KeithZhai/exa-alternatives)
+- Tavily alternatives: [KeithZhai/tavily-alternatives](https://github.com/KeithZhai/tavily-alternatives)
+
+License: CC BY 4.0. Corrections welcome as issues or pull requests.
